@@ -25,13 +25,6 @@ window.fetch = async (url, opts = {}) => {
   if (!m) return /^\/repos\/[^/]+\/[^/]+$/.test(path) ? json({ private: true, permissions: { push: true } }) : json({ message: "Not Found" }, 404);
   const [, repo, p] = m;
   const key = `${repo}:${decodeURIComponent(p)}`;
-  if (method === "PUT") {
-    const body = JSON.parse(opts.body);
-    mem.set(key, b64decode(body.content));
-    commits.push({ key, message: body.message, text: mem.get(key) });
-    console.log("[mock commit]", key, "|", body.message.replace(/\n+/g, " | "));
-    return json({ content: { sha: `mem-${Date.now()}` } });
-  }
   if (mem.has(key)) return json({ type: "file", encoding: "base64", content: b64encode(mem.get(key)), sha: "mem" });
   const r = await realFetch(`/__mock/${repo}/${p}`);
   if (!r.ok) return json({ message: "Not Found" }, 404);

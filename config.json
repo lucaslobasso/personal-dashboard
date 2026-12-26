@@ -2,7 +2,6 @@
   "title": "Personal hub",
   "sources": {
     "groceries": "lucaslobasso/personal-groceries",
-    "japanese": "lucaslobasso/personal-japanese",
     "work": "lucaslobasso/personal-work"
   },
   "pages": [
@@ -10,8 +9,7 @@
       "name": "Today",
       "columns": [
         { "size": "full", "widgets": [
-          { "type": "work-items", "source": "work", "title": "Work this week", "compact": true },
-          { "type": "japanese-due", "source": "japanese" }
+          { "type": "work-items", "source": "work", "title": "Work this week", "compact": true }
         ] },
         { "size": "small", "widgets": [
           { "type": "groceries-summary", "source": "groceries", "cadenceDays": 14 },
@@ -28,19 +26,6 @@
         { "size": "small", "widgets": [
           { "type": "groceries-cart", "source": "groceries" },
           { "type": "groceries-history", "source": "groceries", "limit": 10 }
-        ] }
-      ]
-    },
-    {
-      "name": "Japanese",
-      "columns": [
-        { "size": "full", "widgets": [
-          { "type": "japanese-review", "source": "japanese", "size": 20 },
-          { "type": "japanese-notes", "source": "japanese" },
-          { "type": "japanese-search", "source": "japanese", "limit": 30, "browse": false }
-        ] },
-        { "size": "small", "widgets": [
-          { "type": "japanese-stats", "source": "japanese" }
         ] }
       ]
     },

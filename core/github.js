@@ -124,43 +124,6 @@ export async function listDir(repo, path) {
   }
 }
 
-/** Create/replace a file. `sha` is the blob being replaced (omit when creating). Returns the new sha. */
-export async function putFile(repo, path, text, sha, message) {
-  const body = { message, content: b64encode(text) };
-  if (sha) body.sha = sha;
-  const r = await request("PUT", `/repos/${repo}/contents/${encPath(path)}`, { body });
-  const newSha = r.json.content.sha;
-  store.set(cacheKey(repo, path), { etag: null, sha: newSha, text });
-  return newSha;
-}
-
-/**
- * Read-modify-write with conflict retry. `mutate(text|null)` returns the new text, or
- * null/unchanged to skip the write. On a sha conflict it re-reads and re-applies `mutate`.
- * Returns { changed, text }.
- */
-export async function updateFile(repo, path, mutate, message) {
-  track(1);
-  try {
-    for (let attempt = 0; ; attempt++) {
-      const cur = await getFile(repo, path, { optional: true });
-      const next = mutate(cur ? cur.text : null);
-      if (next == null || next === cur?.text) return { changed: false, text: cur?.text ?? null };
-      try {
-        await putFile(repo, path, next, cur?.sha, message);
-        return { changed: true, text: next };
-      } catch (e) {
-        const conflict = e.status === 409 || e.status === 422;
-        if (!conflict || attempt >= 2) throw e;
-        store.del(cacheKey(repo, path));
-        await sleep(600 * (attempt + 1));
-      }
-    }
-  } finally {
-    track(-1);
-  }
-}
-
 /** Git blob sha of a text (sha1 of "blob <bytes>\0<content>"), to match cached copies against trees. */
 export async function gitBlobSha(text) {
   const body = new TextEncoder().encode(text);
@@ -252,7 +215,6 @@ export function client(repo) {
     repo,
     getFile: (path, opts) => getFile(repo, path, opts),
     listDir: (path) => listDir(repo, path),
-    updateFile: (path, mutate, message) => serial(`${repo}:${path}`, () => updateFile(repo, path, mutate, message)),
     commitFiles: (changes, message) => serial(`${repo}:commit`, () => commitFiles(repo, changes, message)),
   };
 }
