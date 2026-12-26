@@ -1,19 +1,14 @@
-// Parity tests against the real data in the sibling repos (../personal-japanese, ../personal-groceries).
+// Parity tests against the real data in the sibling repos (../personal-groceries, ../personal-work).
 //   node tests/test.mjs
-// Checks the JS ports match study.py and that pending.json round-trips byte for byte.
-import { readFileSync, existsSync, mkdtempSync, cpSync, writeFileSync, rmSync } from "node:fs";
+// Checks the JS ports match work.py and that pending.json round-trips byte for byte.
+import { readFileSync, existsSync, mkdtempSync, cpSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { parseFile, formatLine, applyRecords } from "../modules/japanese/yaml.js";
-import { find, isDue, FILES, due, record } from "../modules/japanese/data.js";
 import { today } from "../core/ui.js";
 import { parsePending, formatPending, slugify, opAdd, opEdit, opRemove, rankUsual, formatUsual, parseUsual,
   formatProducts, formatHistory, boughtChanges } from "../modules/groceries/format.js";
-
-import { appendBullet, template } from "../modules/japanese/notes.js";
-import { askSensei } from "../modules/japanese/due.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Nearest ancestor folder holding the clone (works from a git worktree too).
@@ -23,7 +18,6 @@ const sibling = (name) => {
     if (dirname(d) === d) return join(here, "..", "..", name);
   }
 };
-const JP = sibling("personal-japanese");
 const GR = sibling("personal-groceries");
 let failed = 0, passed = 0;
 const ok = (cond, msg) => { if (cond) passed++; else { failed++; console.log("FAIL", msg); } };
@@ -127,33 +121,15 @@ Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
   getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)),
   removeItem: (k) => mem.delete(k), key: (i) => [...mem.keys()][i] ?? null, get length() { return mem.size; } } });
 
-// ---- github.updateFile: concurrent edit → 409 → re-read and re-apply (fake GitHub) ----
+// ---- github.getFile: offline reads fall back to the cached copy (fake GitHub) ----
 {
-  const { updateFile, b64encode, b64decode } = await import("../core/github.js");
-  let server = { text: formatPending([a]), sha: "s1" };
-  let puts = 0, injected = false;
-  globalThis.fetch = async (url, opts = {}) => {
-    const res = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", ETag: `"${server.sha}"` } });
-    if ((opts.method || "GET") === "GET") return res({ type: "file", encoding: "base64", content: b64encode(server.text), sha: server.sha });
-    const body = JSON.parse(opts.body);
-    puts++;
-    if (!injected) { injected = true; server = { text: formatPending([a, { ...a, id: "b", name: "b" }]), sha: "s2" }; } // another device commits first
-    if (body.sha !== server.sha) return res({ message: "conflict" }, 409);
-    server = { text: b64decode(body.content), sha: `s${puts + 2}` };
-    return res({ content: { sha: server.sha } });
-  };
-  const r = await updateFile("me/repo", "data/pending.json", (t) => formatPending(opAdd({ ...a, id: "c", name: "c" })(parsePending(t))), "msg");
-  eq(parsePending(server.text).map((x) => x.id), ["a", "b", "c"], "conflict retry keeps the other edit and re-applies ours");
-  eq([r.changed, puts], [true, 2], "exactly one retry after a 409");
-  const unchanged = await updateFile("me/repo", "data/cart.json", () => null, "msg");
-  eq(unchanged.changed, false, "mutate returning null skips the write");
-
-  // offline: a network failure serves the last copy seen (flagged stale) instead of erroring
-  const { getFile } = await import("../core/github.js");
+  const { getFile, b64encode } = await import("../core/github.js");
+  const text = formatPending([a]);
+  globalThis.fetch = async () => new Response(JSON.stringify({ type: "file", encoding: "base64", content: b64encode(text), sha: "s1" }), { headers: { "Content-Type": "application/json", ETag: '"s1"' } });
   const fresh = await getFile("me/repo", "data/pending.json");
   globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };
   const off = await getFile("me/repo", "data/pending.json");
-  eq([off.text === fresh.text, off.stale], [true, true], "offline read falls back to the cached copy");
+  eq([fresh.text, off.text, off.stale], [text, text, true], "offline read falls back to the cached copy");
   let threw = false;
   try { await getFile("me/repo", "data/never-seen.json"); } catch (e) { threw = e.status === 0; }
   ok(threw, "offline read of an uncached file still errors");
@@ -198,93 +174,6 @@ Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
   eq([files["data/cart.json"], r.changed, patches], ["{}\n", true, 2], "both files land in one commit after one retry");
   const none = await commitFiles("me/repo", [{ path: "data/cart.json", mutate: () => null }], "msg");
   eq(none.changed, false, "commitFiles with no changes makes no commit");
-}
-
-// ---- japanese ----
-if (existsSync(join(JP, "scripts/study.py"))) {
-  const all = [];
-  for (const f of FILES) {
-    const p = join(JP, "data", `${f}.yaml`);
-    if (existsSync(p)) all.push(...parseFile(readFileSync(p, "utf-8"), f).map((item) => ({ file: f, item })));
-  }
-  // byte-exact round trip: re-serialize every item line with formatLine (port of study.py's q() writer)
-  let lines = 0;
-  const diffs = [];
-  for (const f of FILES) {
-    const p = join(JP, "data", `${f}.yaml`);
-    if (!existsSync(p)) continue;
-    for (const line of readFileSync(p, "utf-8").split("\n").filter((l) => l.startsWith("- {"))) {
-      lines++;
-      if (formatLine(parseFile(line, f)[0]) !== line) diffs.push(`${f}: ${line.slice(0, 80)}`);
-    }
-  }
-  ok(lines > 0 && diffs.length === 0, `all ${lines} YAML item lines round-trip byte for byte${diffs.length ? "\n  " + diffs.slice(0, 3).join("\n  ") : ""}`);
-
-  // record + due parity: run the real study.py on a temp copy and compare byte for byte
-  {
-    const tmp = mkdtempSync(join(tmpdir(), "pd-jp-"));
-    cpSync(join(JP, "scripts"), join(tmp, "scripts"), { recursive: true });
-    cpSync(join(JP, "data"), join(tmp, "data"), { recursive: true });
-    const vocab = all.filter((x) => x.file === "vocab").map((x) => x.item.id);
-    const gram = all.filter((x) => x.file === "grammar").map((x) => x.item.id);
-    // sequences that walk new → learning → known and back
-    const seq = [[vocab[0], "right"], [vocab[0], "right"], [vocab[1], "wrong"], [vocab[1], "right"], [vocab[1], "right"], [vocab[1], "right"],
-      [gram[0], "right"], [gram[1], "wrong"], [vocab[2], "right"], [vocab[2], "wrong"]];
-    const before = Object.fromEntries(["vocab", "grammar"].map((f) => [f, readFileSync(join(tmp, "data", `${f}.yaml`), "utf-8")]));
-    python(["scripts/study.py", "record", ...seq.flat()], tmp);
-    const day = today();
-    for (const f of ["vocab", "grammar"]) {
-      const mine = applyRecords(before[f], (it) => {
-        const mineSeq = seq.filter(([id]) => id === it.id);
-        return mineSeq.length ? mineSeq.reduce((acc, [, r]) => record(acc, r, day), it) : null;
-      }, f);
-      eq(mine === readFileSync(join(tmp, "data", `${f}.yaml`), "utf-8"), true, `record: ${f}.yaml matches study.py byte for byte`);
-    }
-    // backdate a few items so some are due, then compare due --mode review/new
-    for (const f of ["vocab", "grammar"]) {
-      const p = join(tmp, "data", `${f}.yaml`);
-      const t = applyRecords(readFileSync(p, "utf-8"), (it) => (it.status !== "new" ? { ...it, last_reviewed: "2026-10-01" } : null), f);
-      if (t) writeFileSync(p, t);
-    }
-    const pool = FILES.flatMap((f) => existsSync(join(tmp, "data", `${f}.yaml`)) ? parseFile(readFileSync(join(tmp, "data", `${f}.yaml`), "utf-8"), f).map((item) => ({ file: f, item })) : []);
-    for (const mode of ["review", "new"]) {
-      const out = python(["scripts/study.py", "due", "-n", "12", "--mode", mode], tmp);
-      const want = out.split(/\r?\n/).filter((l) => l.startsWith("[")).map((l) => l.split(" | ")[0].replace(/^\[\w+\] /, ""));
-      const got = due(pool, 12, mode).pick.map((x) => x.item.id);
-      eq(got, want, `due --mode ${mode} picks the same items in the same order (${want.length})`);
-    }
-    const mixed = due(pool, 12, "mixed");
-    ok(mixed.pick.length === 12 && mixed.pick.filter((x) => isDue(x.item)).length === Math.min(mixed.due, 8), "mixed = up to 70% due reviews topped up with new");
-    rmSync(tmp, { recursive: true, force: true });
-  }
-
-  // stats parity: totals and due per file
-  const stats = python(["scripts/study.py", "stats"], JP);
-  for (const f of FILES) {
-    const m = new RegExp(`^${f}\\s+total\\s+(\\d+).*due (\\d+)`, "m").exec(stats);
-    if (!m) continue;
-    const mine = all.filter((x) => x.file === f);
-    eq([mine.length, mine.filter((x) => isDue(x.item)).length], [Number(m[1]), Number(m[2])], `stats ${f} total/due`);
-  }
-  // find parity: same ids in the same order as study.py find --full
-  for (const q of ["taberu", "たべます", "L05", "te-form", "日本", "ありがとう", "水", "becaus"]) {
-    const out = python(["scripts/study.py", "find", q, "--full", "--limit", "100000"], JP);
-    const want = out.split(/\r?\n/).filter((l) => l.startsWith("[")).map((l) => JSON.parse(l.slice(l.indexOf("] ") + 2)).id);
-    const got = find(all, q).hits.map((x) => x.item.id);
-    eq(got.slice(0, 200), want.slice(0, 200), `find "${q}" (${want.length} hits)`);
-  }
-} else console.log("skip: ../personal-japanese not found");
-
-// lesson notes: quick-add bullets land in the right section, compatible with askSensei
-{
-  let md = template("2026-11-12");
-  md = appendBullet(md, "Notes", "〜てしまう = regret / completion");
-  md = appendBullet(md, "Ask sensei", "difference between は and が here?");
-  md = appendBullet(md, "Notes", "  two\nlines ");
-  eq(md, "# 2026-11-12 — Lesson with sensei\n\n**Source:** sensei lesson.\n\n## Notes\n- 〜てしまう = regret / completion\n- two lines\n\n## Ask sensei\n- difference between は and が here?\n", "appendBullet fills sections in place");
-  eq(askSensei(md), ["difference between は and が here?"], "dashboard notes feed the Today 'Ask sensei' list");
-  eq(appendBullet("# x\n\n## Ask sensei\n- (none yet)\n", "Ask sensei", "q1"), "# x\n\n## Ask sensei\n- q1\n", "placeholder replaced");
-  eq(appendBullet("# x\r\n\r\nbody\r\n", "Notes", "n"), "# x\n\nbody\n\n## Notes\n- n\n", "missing section appended (CRLF normalized)");
 }
 
 console.log(`${passed} passed, ${failed} failed`);

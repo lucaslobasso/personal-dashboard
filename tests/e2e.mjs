@@ -160,53 +160,6 @@ try {
   check(JSON.parse((await commitsOf("products.json")).at(-1).text)["aceite de cocina"].confirmed === true && (await commitsOf("cart.json")).at(-1).text === "{}\n", "bought SKU confirmed, cart cleared");
   await shot("groceries-desktop");
 
-  // ---------- japanese ----------
-  console.log("japanese");
-  await js(`location.hash = '#/japanese';`);
-  await waitJs(`[...document.querySelectorAll('button')].some(b => b.textContent === 'Start review')`);
-  await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Start review').click();`);
-  for (const r of ["right", "right", "wrong"]) {
-    await waitJs(`document.querySelector('.fc-card')`);
-    await js(`document.querySelector('.fc-card').click(); document.querySelector('${r === "right" ? ".fc-right" : ".fc-wrong"}').click();`);
-  }
-  await js(`[...document.querySelectorAll('.fc-top button')].find(b => b.textContent === 'End & save').click();`);
-  check(await waitJs(`document.querySelector('.fc-done')?.textContent.includes('Saved ✓')`), "review session saves at the end");
-  const rc = await js(`return __mock.commits.filter(c => c.key.endsWith('.yaml'));`);
-  const yamlCommits = new Set(rc.map((x) => x.commit));
-  const seen = rc.reduce((n, x) => n + (x.text.match(/times_seen: 1,/g) || []).length, 0);
-  const wrong = rc.reduce((n, x) => n + (x.text.match(/times_wrong: 1,/g) || []).length, 0);
-  check(yamlCommits.size === 1 && rc[0].message.endsWith("dashboard: review 3 (2 right, 1 wrong)"), "one commit for the whole session, with a summary message");
-  check(seen === 3 && wrong === 1, `stats updated only for the 3 reviewed cards (seen=${seen}, wrong=${wrong})`);
-  const searchCard = `[...document.querySelectorAll('.card')].find(c => c.querySelector('h2')?.textContent === 'Japanese')`;
-  const total = await waitJs(`parseInt((${searchCard}?.querySelector('.card-badge')?.textContent || '').replace(/\\D/g, '')) || 0`);
-  check(total > 0, `search loads all items (${total})`);
-  await js(`const q = document.querySelector('input[type=search]'); q.value = 'たべます'; q.dispatchEvent(new Event('input'));`);
-  check(await waitJs(`/^1 result/.test(document.querySelector('.search-bar + p')?.textContent)`), "search たべます → 1 result (matches study.py find)");
-  await js(`document.querySelector('.result').click();`);
-  check(await waitJs(`!document.querySelector('.detail').hidden && document.querySelector('.detail dl, .detail .detail-foot')`), "tapping a result opens its detail");
-  await js(`const q = document.querySelector('input[type=search]'); q.value = ''; q.dispatchEvent(new Event('input'));
-    const s = document.querySelector('[aria-label=Lesson]'); s.value = '5'; s.dispatchEvent(new Event('change'));`);
-  check(await waitJs(`/^\\d+ results?/.test(document.querySelector('.search-bar + p')?.textContent) && [...document.querySelectorAll('.result')].length > 0`), "lesson filter browses lesson 5");
-  check(await waitJs(`document.querySelectorAll('.stack-bar').length >= 3 && document.querySelector('.tile-value')`), "stats card renders tiles and bars");
-  await waitJs(`document.querySelector('[aria-label=Note]')`);
-  await js(`const f = document.querySelector('[aria-label=Note]').closest('form'); f.querySelector('[aria-label=Note]').value = '〜てしまう = regret';
-    f.querySelector('[aria-label=Section]').value = 'Notes'; f.requestSubmit();`);
-  c = await until(async () => (await commitsOf(`sessions/${today}.md`)).at(-1));
-  check(c?.text === `# ${today} — Lesson with sensei\n\n**Source:** sensei lesson.\n\n## Notes\n- 〜てしまう = regret\n\n## Ask sensei\n` && c.message.endsWith("dashboard: lesson note (notes)"), "quick note creates today's lesson file from the template");
-  await waitJs(`document.querySelector('.md')?.textContent.includes('regret')`);
-  await js(`const f = document.querySelector('[aria-label=Note]').closest('form'); f.querySelector('[aria-label=Note]').value = 'は vs が?';
-    f.querySelector('[aria-label=Section]').value = 'Ask sensei'; f.requestSubmit();`);
-  c = await until(async () => (await commitsOf(`sessions/${today}.md`)).find((x) => x.text.includes("- は vs が?")));
-  check(c?.text.endsWith("## Ask sensei\n- は vs が?\n"), "Ask sensei note lands in its section");
-  await waitJs(`document.querySelector('.md')?.textContent.includes('は vs が?')`);
-  await js(`[...document.querySelectorAll('.lesson-head button')].find(b => b.textContent === 'Edit').click();`);
-  await waitJs(`document.querySelector('.notes-text')`);
-  await js(`const t = document.querySelector('.notes-text'); t.value = t.value.replace('regret', 'regret / completion'); t.dispatchEvent(new Event('input'));
-    [...document.querySelectorAll('.lesson-view button')].find(b => b.textContent === 'Save').click();`);
-  c = await until(async () => (await commitsOf(`sessions/${today}.md`)).find((x) => x.message.endsWith("edit lesson notes")));
-  check(c?.text.includes("- 〜てしまう = regret / completion\n") && c.text.endsWith("- は vs が?\n"), "editing the full notes saves the text");
-  check(await waitJs(`!document.querySelector('.notes-text') && document.querySelector('.md')?.textContent.includes('completion')`), "after saving it shows the rendered notes");
-
   // ---------- work ----------
   console.log("work");
   await js(`location.hash = '#/work';`);
@@ -228,9 +181,11 @@ try {
   // ---------- today ----------
   console.log("today");
   await js(`location.hash = '#/today';`);
-  check(await waitJs(`document.querySelectorAll('.card').length === 4 && !document.querySelector('.loading') && !document.querySelector('.error')`), "Today renders all four widgets without errors");
-  check(await waitJs(`document.body.textContent.includes('Write report') && document.body.textContent.includes('Review now') || document.body.textContent.includes('Practice')`), "Today shows this week's work and the review entry point");
-  check(await waitJs(`document.querySelector('.ask')?.textContent.includes('は vs が?')`), "Today shows the Ask sensei note from the dashboard");
+  check(await waitJs(`document.querySelectorAll('.card').length === 3 && !document.querySelector('.loading') && !document.querySelector('.error')`), "Today renders all three widgets without errors");
+  check(await waitJs(`document.body.textContent.includes('Write report')`), "Today shows this week's work");
+  await shot("today-desktop");
+  await js(`location.hash = '#/japanese';`);
+  check(await waitJs(`document.querySelector('.tabs .active')?.textContent === 'Today' && document.querySelectorAll('.card').length === 3 && !document.querySelector('.error')`), "an unknown page (old bookmark) falls back to Today");
 
   // ---------- resilience ----------
   console.log("resilience");
@@ -251,12 +206,12 @@ try {
   const href = await waitJs(`[...document.querySelectorAll('a')].find(a => a.textContent.startsWith('Create token'))?.href`);
   check(href?.includes("contents=write") && href.includes("expires_in=366") && href.includes("target_name=lucaslobasso"), "token link is pre-filled");
   await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Test again').click();`);
-  check(await waitJs(`document.querySelectorAll('.checks .ok').length === 3`), "Test again reports all three repos ✓");
+  check(await waitJs(`document.querySelectorAll('.checks .ok').length === 2`), "Test again reports both repos ✓");
 
   // ---------- layout ----------
   console.log("layout");
   await page.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 780, deviceScaleFactor: 2, mobile: true });
-  for (const p of ["today", "groceries", "japanese", "work", "settings"]) {
+  for (const p of ["today", "groceries", "work", "settings"]) {
     await js(`location.hash = '#/${p}';`);
     await sleep(900);
     const w = await js(`return document.documentElement.scrollWidth;`);

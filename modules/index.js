@@ -5,11 +5,6 @@ export const registry = {
   "groceries-cart": () => import("./groceries/cart.js"),
   "groceries-history": () => import("./groceries/history.js"),
   "groceries-summary": () => import("./groceries/summary.js"),
-  "japanese-review": () => import("./japanese/review.js"),
-  "japanese-search": () => import("./japanese/search.js"),
-  "japanese-stats": () => import("./japanese/stats.js"),
-  "japanese-due": () => import("./japanese/due.js"),
-  "japanese-notes": () => import("./japanese/notes.js"),
   "work-items": () => import("./work/items.js"),
   "work-hours": () => import("./work/hours.js"),
 };
